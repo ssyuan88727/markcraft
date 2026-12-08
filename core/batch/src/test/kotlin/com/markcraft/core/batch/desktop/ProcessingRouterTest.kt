@@ -83,6 +83,22 @@ class ProcessingRouterTest {
         assertEquals(DesktopConstants.MSG_DETECT_REQUIRES_DESKTOP, detectDecision.noticeMessage)
     }
 
+    @Test
+    fun `CHECKING state does not allow desktop-only ops and degrades ADD locally`() {
+        val manager = StubConnectionManager(
+            DesktopConnectionStatus(
+                state = DesktopConnectionState.CHECKING,
+                credentials = DesktopCredentials("srv_1", "DESKTOP-4060TI", listOf("192.168.1.50"), 8765, "tok", 1L),
+                isProbing = true,
+            ),
+        )
+        val router = ProcessingRouter(manager)
+
+        assertEquals(ExecutionTarget.LOCAL_FALLBACK, router.route(ProcessingOperation.ADD).target)
+        assertEquals(ExecutionTarget.BLOCKED_OFFLINE, router.route(ProcessingOperation.REMOVE).target)
+        assertEquals(ExecutionTarget.BLOCKED_OFFLINE, router.route(ProcessingOperation.DETECT).target)
+    }
+
     private class StubConnectionManager(
         initial: DesktopConnectionStatus,
     ) : DesktopConnectionManager {

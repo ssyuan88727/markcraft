@@ -1,6 +1,7 @@
 package com.markcraft.feature.watermarkremove
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,18 +10,24 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
@@ -73,8 +80,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markcraft.core.common.constants.BatchConstants
@@ -130,9 +135,11 @@ fun WatermarkRemoveRoute(
         }
     }
 
-    Scaffold(
-        modifier = modifier,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(text = "去浮水印") },
@@ -176,7 +183,9 @@ fun WatermarkRemoveRoute(
                     Button(
                         onClick = viewModel::onSubmitBatch,
                         enabled = state.readyToRepairCount > 0 && !state.isSubmitting && !state.isStagingAndDetecting,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
                     ) {
                         Text(
                             text = if (state.isSubmitting) {
@@ -274,34 +283,35 @@ fun WatermarkRemoveRoute(
         }
     }
 
-    state.editingItem?.let { editingItem ->
-        MaskEditorDialog(
-            item = editingItem,
-            activeTool = state.activeTool,
-            brushRadiusRatio = state.brushRadiusRatio,
-            suggestedHabitRects = state.suggestedHabitRects,
-            beforeBitmap = state.editorBeforeBitmap,
-            afterBitmap = state.editorAfterBitmap,
-            showComparisonPreview = state.showComparisonPreview,
-            showLargeMaskWarning = state.showLargeMaskWarning,
-            isLoading = state.isEditorLoading,
-            onSelectTool = viewModel::onSelectTool,
-            onChangeBrushRadius = viewModel::onChangeBrushRadius,
-            onAddRect = { rect -> viewModel.onAddManualRect(editingItem.id, rect) },
-            onUpdateCandidateRect = { candId, rect ->
-                viewModel.onUpdateCandidateRect(editingItem.id, candId, rect)
-            },
-            onToggleCandidateConfirmed = { candId ->
-                viewModel.onToggleCandidateConfirmed(editingItem.id, candId)
-            },
-            onDeleteCandidate = { candId -> viewModel.onDeleteCandidateInEditor(editingItem.id, candId) },
-            onApplySuggestion = { rect -> viewModel.onApplySuggestedRect(editingItem.id, rect) },
-            onAddStroke = { stroke -> viewModel.onAddFreehandStroke(editingItem.id, stroke) },
-            onClearStrokes = { viewModel.onClearFreehandStrokes(editingItem.id) },
-            onRunTrialPreview = viewModel::onRunTrialPreview,
-            onExitTrialPreview = viewModel::onExitTrialPreview,
-            onDismiss = viewModel::onCloseItemEditor,
-        )
+        state.editingItem?.let { editingItem ->
+            MaskEditorDialog(
+                item = editingItem,
+                activeTool = state.activeTool,
+                brushRadiusRatio = state.brushRadiusRatio,
+                suggestedHabitRects = state.suggestedHabitRects,
+                beforeBitmap = state.editorBeforeBitmap,
+                afterBitmap = state.editorAfterBitmap,
+                showComparisonPreview = state.showComparisonPreview,
+                showLargeMaskWarning = state.showLargeMaskWarning,
+                isLoading = state.isEditorLoading,
+                onSelectTool = viewModel::onSelectTool,
+                onChangeBrushRadius = viewModel::onChangeBrushRadius,
+                onAddRect = { rect -> viewModel.onAddManualRect(editingItem.id, rect) },
+                onUpdateCandidateRect = { candId, rect ->
+                    viewModel.onUpdateCandidateRect(editingItem.id, candId, rect)
+                },
+                onToggleCandidateConfirmed = { candId ->
+                    viewModel.onToggleCandidateConfirmed(editingItem.id, candId)
+                },
+                onDeleteCandidate = { candId -> viewModel.onDeleteCandidateInEditor(editingItem.id, candId) },
+                onApplySuggestion = { rect -> viewModel.onApplySuggestedRect(editingItem.id, rect) },
+                onAddStroke = { stroke -> viewModel.onAddFreehandStroke(editingItem.id, stroke) },
+                onClearStrokes = { viewModel.onClearFreehandStrokes(editingItem.id) },
+                onRunTrialPreview = viewModel::onRunTrialPreview,
+                onExitTrialPreview = viewModel::onExitTrialPreview,
+                onDismiss = viewModel::onCloseItemEditor,
+            )
+        }
     }
 
     if (state.showResetHabitsConfirm) {
@@ -349,18 +359,22 @@ private fun MaskEditorDialog(
     onExitTrialPreview: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    BackHandler(onBack = onDismiss)
+
+    // Rendered as an in-window full-bounds overlay inside MarkCraftApp's safe Scaffold area:
+    // strictly below status/connection bar and strictly above bottom NavigationBar + 3-button system nav bar.
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
     ) {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                     Text(
                         text = item.displayName,
                         style = MaterialTheme.typography.titleMedium,
@@ -395,6 +409,7 @@ private fun MaskEditorDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .heightIn(min = 200.dp)
                         .background(Color.Black),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -430,101 +445,132 @@ private fun MaskEditorDialog(
 
                 HorizontalDivider()
 
-                // Bottom tool controls & scrollable candidate chips (P1-2 & P2-1)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                // Bottom controls: vertically scrollable tools/candidates + pinned confirm bar above 3-button nav bar
+                Surface(
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = activeTool == MaskEditTool.RECT,
-                            onClick = { onSelectTool(MaskEditTool.RECT) },
-                            label = { Text("矩形框選") },
-                        )
-                        FilterChip(
-                            selected = activeTool == MaskEditTool.BRUSH,
-                            onClick = { onSelectTool(MaskEditTool.BRUSH) },
-                            label = { Text("自由筆刷") },
-                        )
-                        FilterChip(
-                            selected = activeTool == MaskEditTool.ERASER,
-                            onClick = { onSelectTool(MaskEditTool.ERASER) },
-                            label = { Text("橡皮擦") },
-                        )
-                        if (item.freehandStrokes.isNotEmpty()) {
-                            TextButton(onClick = onClearStrokes) { Text("清除塗抹") }
-                        }
-                    }
-
-                    if (activeTool == MaskEditTool.BRUSH || activeTool == MaskEditTool.ERASER) {
-                        Text(
-                            text = "筆刷大小：${(brushRadiusRatio * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                        Slider(
-                            value = brushRadiusRatio,
-                            onValueChange = onChangeBrushRadius,
-                            valueRange = FreehandStroke.MIN_BRUSH_RATIO..FreehandStroke.MAX_BRUSH_RATIO,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    if (item.maskRects.isNotEmpty()) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 196.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            itemsIndexed(item.maskRects, key = { _, c -> c.id }) { idx, candidate ->
-                                val statusTag = if (candidate.isConfirmed) "已確認" else "待確認"
-                                InputChip(
-                                    selected = candidate.isConfirmed,
-                                    onClick = { onToggleCandidateConfirmed(candidate.id) },
-                                    label = { Text("框 #${idx + 1} ($statusTag)") },
-                                    leadingIcon = if (candidate.isConfirmed) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Filled.Check,
-                                                contentDescription = "已確認",
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    trailingIcon = {
-                                        IconButton(
-                                            onClick = { onDeleteCandidate(candidate.id) },
-                                            modifier = Modifier.size(20.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Delete,
-                                                contentDescription = "刪除候選框",
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    },
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilterChip(
+                                    selected = activeTool == MaskEditTool.RECT,
+                                    onClick = { onSelectTool(MaskEditTool.RECT) },
+                                    label = { Text("矩形框選", maxLines = 1, softWrap = false) },
+                                )
+                                FilterChip(
+                                    selected = activeTool == MaskEditTool.BRUSH,
+                                    onClick = { onSelectTool(MaskEditTool.BRUSH) },
+                                    label = { Text("自由筆刷", maxLines = 1, softWrap = false) },
+                                )
+                                FilterChip(
+                                    selected = activeTool == MaskEditTool.ERASER,
+                                    onClick = { onSelectTool(MaskEditTool.ERASER) },
+                                    label = { Text("橡皮擦", maxLines = 1, softWrap = false) },
+                                )
+                                if (item.freehandStrokes.isNotEmpty()) {
+                                    TextButton(onClick = onClearStrokes) {
+                                        Text("清除塗抹", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+
+                            if (activeTool == MaskEditTool.BRUSH || activeTool == MaskEditTool.ERASER) {
+                                Text(
+                                    text = "筆刷大小：${(brushRadiusRatio * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                                Slider(
+                                    value = brushRadiusRatio,
+                                    onValueChange = onChangeBrushRadius,
+                                    valueRange = FreehandStroke.MIN_BRUSH_RATIO..FreehandStroke.MAX_BRUSH_RATIO,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                        }
-                    }
 
-                    if (suggestedHabitRects.isNotEmpty() && item.maskRects.isEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(suggestedHabitRects) { idx, rect ->
-                                OutlinedButton(onClick = { onApplySuggestion(rect) }) {
-                                    Text("套用常用位置 #${idx + 1}")
+                            if (item.maskRects.isNotEmpty()) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 2.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    itemsIndexed(item.maskRects, key = { _, c -> c.id }) { idx, candidate ->
+                                        val statusTag = if (candidate.isConfirmed) "已確認" else "待確認"
+                                        InputChip(
+                                            selected = candidate.isConfirmed,
+                                            onClick = { onToggleCandidateConfirmed(candidate.id) },
+                                            label = { Text("框 #${idx + 1} ($statusTag)", maxLines = 1, softWrap = false) },
+                                            leadingIcon = if (candidate.isConfirmed) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Check,
+                                                        contentDescription = "已確認",
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            trailingIcon = {
+                                                IconButton(
+                                                    onClick = { onDeleteCandidate(candidate.id) },
+                                                    modifier = Modifier.size(20.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Delete,
+                                                        contentDescription = "刪除候選框",
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
+                            }
+
+                            if (suggestedHabitRects.isNotEmpty() && item.maskRects.isEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    itemsIndexed(suggestedHabitRects) { idx, rect ->
+                                        OutlinedButton(onClick = { onApplySuggestion(rect) }) {
+                                            Text("套用常用位置 #${idx + 1}", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider()
+
+                        // Pinned bottom confirm bar inside MarkCraftApp safe bounds (100% unclipped above nav bar)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Button(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text("完成遮罩編輯", maxLines = 1, softWrap = false)
                             }
                         }
                     }
                 }
-            }
         }
     }
 }

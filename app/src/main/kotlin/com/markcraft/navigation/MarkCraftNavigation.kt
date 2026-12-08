@@ -13,11 +13,15 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -114,6 +118,33 @@ fun MarkCraftApp(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val desktopUiState by desktopConnectionViewModel.uiState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Layer 2 & 3: Active health probe on foreground resume + periodic foreground heartbeat; stop in background
+    DisposableEffect(lifecycleOwner, desktopConnectionViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> desktopConnectionViewModel.onAppForeground()
+                Lifecycle.Event.ON_STOP -> desktopConnectionViewModel.onAppBackground()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            desktopConnectionViewModel.onAppBackground()
+        }
+    }
+
+    // Proactively verify desktop liveness when entering desktop-dependent tabs
+    LaunchedEffect(currentDestination?.route) {
+        val route = currentDestination?.route
+        if (route == TopLevelDestination.WATERMARK_REMOVE.route ||
+            route == TopLevelDestination.WATERMARK_ADD.route
+        ) {
+            desktopConnectionViewModel.onDesktopScreenEntered()
+        }
+    }
 
     LaunchedEffect(pendingDeepLinkDestination) {
         val target = pendingDeepLinkDestination ?: return@LaunchedEffect
@@ -132,6 +163,7 @@ fun MarkCraftApp(
             DesktopConnectionStatusBar(
                 status = desktopUiState.connectionStatus,
                 onClick = desktopConnectionViewModel::onOpenDialog,
+                onReconnectClick = desktopConnectionViewModel::onTestConnection,
                 modifier = Modifier.statusBarsPadding(),
             )
         },

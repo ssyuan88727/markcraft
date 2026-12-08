@@ -13,10 +13,13 @@ enum class DesktopConnectionState {
     /** No desktop server is currently paired. */
     UNPAIRED,
 
-    /** Paired and recent GET /v1/health probe succeeded. */
+    /** Actively probing GET /v1/health or reconnecting to the paired desktop server. */
+    CHECKING,
+
+    /** Paired and recent GET /v1/health probe succeeded with healthy status. */
     ONLINE,
 
-    /** Paired, but desktop server is currently unreachable (offline, timeout, or different LAN). */
+    /** Paired, but desktop server is currently unreachable (offline, timeout, error, or different LAN). */
     OFFLINE,
 }
 
@@ -69,10 +72,18 @@ data class DesktopConnectionStatus(
     val activeIp: String? = null,
     val health: DesktopHealthInfo? = null,
     val lastErrorMessage: String? = null,
+    val disconnectReason: String? = null,
+    val consecutiveHeartbeatFailures: Int = 0,
     val isProbing: Boolean = false,
 ) {
     val isOnline: Boolean
         get() = state == DesktopConnectionState.ONLINE && credentials != null && !activeIp.isNullOrBlank()
+
+    val isChecking: Boolean
+        get() = state == DesktopConnectionState.CHECKING || isProbing
+
+    val isDisconnected: Boolean
+        get() = state == DesktopConnectionState.UNPAIRED || state == DesktopConnectionState.OFFLINE
 
     val displayServerName: String?
         get() = health?.serverName?.takeIf { it.isNotBlank() }

@@ -644,8 +644,11 @@ class WatermarkRemoveViewModel @Inject constructor(
                 }
 
                 is AppResult.Failure -> {
-                    if (remoteResult.error is AppError.NetworkError) {
-                        desktopConnectionManager.markOffline(remoteResult.error.message)
+                    if (remoteResult.error is AppError.NetworkError ||
+                        remoteResult.error is AppError.DesktopOffline ||
+                        remoteResult.error is AppError.PermissionDenied
+                    ) {
+                        desktopConnectionManager.reportRequestFailure(remoteResult.error)
                     }
                     emptyList()
                 }

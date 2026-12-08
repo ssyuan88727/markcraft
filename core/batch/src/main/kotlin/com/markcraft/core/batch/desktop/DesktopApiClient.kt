@@ -21,6 +21,11 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -137,7 +142,13 @@ interface DesktopApiClient {
 @Singleton
 class OkHttpDesktopApiClient @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val failureBus: DesktopRequestFailureBus,
 ) : DesktopApiClient {
+
+    constructor(ioDispatcher: CoroutineDispatcher) : this(
+        ioDispatcher = ioDispatcher,
+        failureBus = DesktopRequestFailureBus(),
+    )
 
     private val baseClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(DesktopConstants.CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -146,9 +157,9 @@ class OkHttpDesktopApiClient @Inject constructor(
         .build()
 
     private val healthClient: OkHttpClient = baseClient.newBuilder()
-        .connectTimeout(DesktopConstants.HEALTH_CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        .readTimeout(DesktopConstants.HEALTH_CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        .writeTimeout(DesktopConstants.HEALTH_CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .connectTimeout(DesktopConstants.HEALTH_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .readTimeout(DesktopConstants.HEALTH_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .writeTimeout(DesktopConstants.HEALTH_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
 
     override suspend fun checkHealth(baseUrl: String): AppResult<DesktopHealthInfo> =
@@ -158,19 +169,33 @@ class OkHttpDesktopApiClient @Inject constructor(
                 .get()
                 .build()
 
-            executeJson(healthClient, request) { json ->
-                DesktopHealthInfo(
-                    status = json.optString("status", "ok"),
-                    serverId = json.optString("server_id", ""),
-                    serverName = json.optString("server_name", "MarkCraft Desktop"),
-                    gpuName = json.optString("gpu_name").takeIf { it.isNotBlank() },
-                    vramFreeMb = if (json.has("vram_free_mb") && !json.isNull("vram_free_mb")) {
-                        json.optInt("vram_free_mb")
+            when (
+                val result = executeJson(healthClient, request, notifyOnFailure = false) { json ->
+                    DesktopHealthInfo(
+                        status = json.optString("status", "ok"),
+                        serverId = json.optString("server_id", ""),
+                        serverName = json.optString("server_name", "MarkCraft Desktop"),
+                        gpuName = json.optString("gpu_name").takeIf { it.isNotBlank() },
+                        vramFreeMb = if (json.has("vram_free_mb") && !json.isNull("vram_free_mb")) {
+                            json.optInt("vram_free_mb")
+                        } else {
+                            null
+                        },
+                        queueLength = json.optInt("queue_length", 0),
+                    )
+                }
+            ) {
+                is AppResult.Success -> {
+                    if (!result.data.status.equals("ok", ignoreCase = true)) {
+                        AppResult.Failure(
+                            AppError.NetworkError("${DesktopConstants.REASON_SERVER_ERROR}（status=${result.data.status}）"),
+                        )
                     } else {
-                        null
-                    },
-                    queueLength = json.optInt("queue_length", 0),
-                )
+                        result
+                    }
+                }
+
+                is AppResult.Failure -> result
             }
         }
 
@@ -189,7 +214,7 @@ class OkHttpDesktopApiClient @Inject constructor(
             .post(bodyJson.toRequestBody(MEDIA_TYPE_JSON))
             .build()
 
-        executeJson(baseClient, request) { json ->
+        executeJson(baseClient, request, notifyOnFailure = false) { json ->
             val token = json.optString("access_token")
             require(token.isNotBlank()) { "桌機未回傳 access_token" }
             DesktopPairResponse(
@@ -401,7 +426,9 @@ class OkHttpDesktopApiClient @Inject constructor(
         try {
             baseClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext AppResult.Failure(mapHttpError(response.code, response.body?.string()))
+                    val error = mapHttpError(response.code, response.body?.string())
+                    notifyIfConnectivityFailure(error, notifyOnFailure = true)
+                    return@withContext AppResult.Failure(error)
                 }
                 val bytes = response.body?.bytes()
                 if (bytes == null || bytes.isEmpty()) {
@@ -410,7 +437,9 @@ class OkHttpDesktopApiClient @Inject constructor(
                 AppResult.Success(bytes)
             }
         } catch (e: IOException) {
-            AppResult.Failure(AppError.NetworkError("下載桌機成品失敗：${e.message}", cause = e))
+            val error = mapIoError(e)
+            notifyIfConnectivityFailure(error, notifyOnFailure = true)
+            AppResult.Failure(error)
         }
     }
 
@@ -430,7 +459,9 @@ class OkHttpDesktopApiClient @Inject constructor(
         try {
             baseClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext AppResult.Failure(mapHttpError(response.code, response.body?.string()))
+                    val error = mapHttpError(response.code, response.body?.string())
+                    notifyIfConnectivityFailure(error, notifyOnFailure = true)
+                    return@withContext AppResult.Failure(error)
                 }
                 val body = response.body
                     ?: return@withContext AppResult.Failure(AppError.IoError("桌機回傳空的成品串流"))
@@ -438,7 +469,9 @@ class OkHttpDesktopApiClient @Inject constructor(
                 consumer(mimeType, body.byteStream())
             }
         } catch (e: IOException) {
-            AppResult.Failure(AppError.NetworkError("下載桌機成品失敗：${e.message}", cause = e))
+            val error = mapIoError(e)
+            notifyIfConnectivityFailure(error, notifyOnFailure = true)
+            AppResult.Failure(error)
         }
     }
 
@@ -452,32 +485,69 @@ class OkHttpDesktopApiClient @Inject constructor(
     private inline fun <T> executeJson(
         client: OkHttpClient,
         request: Request,
+        notifyOnFailure: Boolean = true,
         parser: (JSONObject) -> T,
     ): AppResult<T> = try {
         client.newCall(request).execute().use { response ->
             val rawBody = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                return AppResult.Failure(mapHttpError(response.code, rawBody))
+                val error = mapHttpError(response.code, rawBody)
+                notifyIfConnectivityFailure(error, notifyOnFailure)
+                return AppResult.Failure(error)
             }
             val json = if (rawBody.isBlank()) JSONObject() else JSONObject(rawBody)
             AppResult.Success(parser(json))
         }
     } catch (e: IOException) {
-        AppResult.Failure(AppError.NetworkError("桌機連線失敗：${e.message}", cause = e))
+        val error = mapIoError(e)
+        notifyIfConnectivityFailure(error, notifyOnFailure)
+        AppResult.Failure(error)
     } catch (e: Throwable) {
         AppResult.Failure(AppError.InvalidInput("解析桌機回應失敗：${e.message}"))
     }
 
-    private fun executeUnit(client: OkHttpClient, request: Request): AppResult<Unit> = try {
+    private fun executeUnit(
+        client: OkHttpClient,
+        request: Request,
+        notifyOnFailure: Boolean = true,
+    ): AppResult<Unit> = try {
         client.newCall(request).execute().use { response ->
             val rawBody = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                return AppResult.Failure(mapHttpError(response.code, rawBody))
+                val error = mapHttpError(response.code, rawBody)
+                notifyIfConnectivityFailure(error, notifyOnFailure)
+                return AppResult.Failure(error)
             }
             AppResult.Success(Unit)
         }
     } catch (e: IOException) {
-        AppResult.Failure(AppError.NetworkError("桌機連線失敗：${e.message}", cause = e))
+        val error = mapIoError(e)
+        notifyIfConnectivityFailure(error, notifyOnFailure)
+        AppResult.Failure(error)
+    }
+
+    private fun notifyIfConnectivityFailure(error: AppError, notifyOnFailure: Boolean) {
+        if (!notifyOnFailure) return
+        if (error is AppError.NetworkError ||
+            error is AppError.DesktopOffline ||
+            error is AppError.PermissionDenied ||
+            error is AppError.NotFound
+        ) {
+            failureBus.emitFailure(error)
+        }
+    }
+
+    private fun mapIoError(e: IOException): AppError.NetworkError {
+        val shortReason = when (e) {
+            is SocketTimeoutException -> DesktopConstants.REASON_TIMEOUT
+            is ConnectException -> DesktopConstants.REASON_REFUSED
+            is UnknownHostException,
+            is NoRouteToHostException,
+            is SocketException,
+            -> DesktopConstants.REASON_NETWORK_LOST
+            else -> DesktopConstants.REASON_NETWORK_LOST
+        }
+        return AppError.NetworkError(shortReason, cause = e)
     }
 
     private fun mapHttpError(code: Int, rawBody: String?): AppError {
@@ -488,10 +558,11 @@ class OkHttpDesktopApiClient @Inject constructor(
         }.getOrNull()?.takeIf { it.isNotBlank() }
 
         return when (code) {
-            401, 403 -> AppError.PermissionDenied(serverMessage ?: "桌機存取權杖無效或配對碼錯誤（HTTP $code）")
+            401, 403 -> AppError.PermissionDenied(serverMessage ?: "${DesktopConstants.REASON_AUTH_EXPIRED}（HTTP $code）")
             404 -> AppError.NotFound(serverMessage ?: "找不到對應的桌機資源（HTTP 404）")
             429 -> AppError.PermissionDenied(serverMessage ?: "配對碼錯誤次數過多，請稍後再試（HTTP 429）")
-            else -> AppError.NetworkError(serverMessage ?: "桌機服務回應異常（HTTP $code）")
+            in 500..599 -> AppError.NetworkError(serverMessage ?: "${DesktopConstants.REASON_SERVER_ERROR}（HTTP $code）")
+            else -> AppError.NetworkError(serverMessage ?: "${DesktopConstants.REASON_SERVER_ERROR}（HTTP $code）")
         }
     }
 

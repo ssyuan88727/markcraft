@@ -47,6 +47,7 @@ class ProcessingRouter @Inject constructor(
             )
 
             DesktopConnectionState.UNPAIRED,
+            DesktopConnectionState.CHECKING,
             DesktopConnectionState.OFFLINE,
             -> ProcessingRouteDecision(
                 operation = operation,
@@ -62,6 +63,7 @@ class ProcessingRouter @Inject constructor(
             )
 
             DesktopConnectionState.UNPAIRED,
+            DesktopConnectionState.CHECKING,
             DesktopConnectionState.OFFLINE,
             -> ProcessingRouteDecision(
                 operation = operation,
@@ -77,6 +79,7 @@ class ProcessingRouter @Inject constructor(
             )
 
             DesktopConnectionState.UNPAIRED,
+            DesktopConnectionState.CHECKING,
             DesktopConnectionState.OFFLINE,
             -> ProcessingRouteDecision(
                 operation = operation,

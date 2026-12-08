@@ -241,8 +241,11 @@ class DesktopRemoteBatchRunner @Inject constructor(
                     }
 
                     is AppResult.Failure -> {
-                        if (uploadResult.error is AppError.PermissionDenied) {
-                            connectionManager.markOffline(uploadResult.error.message)
+                        if (uploadResult.error is AppError.NetworkError ||
+                            uploadResult.error is AppError.DesktopOffline ||
+                            uploadResult.error is AppError.PermissionDenied
+                        ) {
+                            connectionManager.reportRequestFailure(uploadResult.error)
                         }
                         failedCount++
                         batchHistoryRepository.updateItemStatus(
@@ -359,8 +362,11 @@ class DesktopRemoteBatchRunner @Inject constructor(
                                     }
 
                                     is AppResult.Failure -> {
-                                        if (saveOutcome.error is AppError.PermissionDenied) {
-                                            connectionManager.markOffline(saveOutcome.error.message)
+                                        if (saveOutcome.error is AppError.NetworkError ||
+                                            saveOutcome.error is AppError.DesktopOffline ||
+                                            saveOutcome.error is AppError.PermissionDenied
+                                        ) {
+                                            connectionManager.reportRequestFailure(saveOutcome.error)
                                         }
                                         failedCount++
                                         batchHistoryRepository.updateItemStatus(

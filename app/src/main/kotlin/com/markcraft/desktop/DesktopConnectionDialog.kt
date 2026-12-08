@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,35 +52,44 @@ import com.markcraft.core.common.model.DesktopConnectionStatus
 fun DesktopConnectionStatusBar(
     status: DesktopConnectionStatus,
     onClick: () -> Unit,
+    onReconnectClick: () -> Unit = onClick,
     modifier: Modifier = Modifier,
 ) {
     val containerColor = when (status.state) {
         DesktopConnectionState.ONLINE -> MaterialTheme.colorScheme.primaryContainer
+        DesktopConnectionState.CHECKING -> MaterialTheme.colorScheme.secondaryContainer
         DesktopConnectionState.OFFLINE -> MaterialTheme.colorScheme.errorContainer
         DesktopConnectionState.UNPAIRED -> MaterialTheme.colorScheme.surfaceVariant
     }
     val contentColor = when (status.state) {
         DesktopConnectionState.ONLINE -> MaterialTheme.colorScheme.onPrimaryContainer
+        DesktopConnectionState.CHECKING -> MaterialTheme.colorScheme.onSecondaryContainer
         DesktopConnectionState.OFFLINE -> MaterialTheme.colorScheme.onErrorContainer
         DesktopConnectionState.UNPAIRED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val icon = when (status.state) {
         DesktopConnectionState.ONLINE -> Icons.Filled.CheckCircle
+        DesktopConnectionState.CHECKING -> Icons.Filled.Refresh
         DesktopConnectionState.OFFLINE -> Icons.Filled.CloudOff
         DesktopConnectionState.UNPAIRED -> Icons.Filled.Computer
     }
     val title = when (status.state) {
         DesktopConnectionState.ONLINE -> {
             val gpu = status.health?.gpuName?.let { " · $it" }.orEmpty()
-            "桌機已連線：${status.displayServerName ?: status.activeIp}$gpu"
+            "已連線：${status.displayServerName ?: status.activeIp}$gpu"
+        }
+
+        DesktopConnectionState.CHECKING -> {
+            "檢驗中：正在確認桌機連線…"
         }
 
         DesktopConnectionState.OFFLINE -> {
-            "桌機離線：${status.displayServerName ?: "已配對桌機"}"
+            val reason = status.disconnectReason?.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
+            "已中斷：${status.displayServerName ?: "已配對桌機"}$reason"
         }
 
         DesktopConnectionState.UNPAIRED -> {
-            "尚未配對桌機 Server（點此連線）"
+            "未連線：尚未配對桌機 Server（點此連線）"
         }
     }
 
@@ -114,10 +124,18 @@ fun DesktopConnectionStatusBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (status.isProbing) {
+            if (status.isChecking) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
                     strokeWidth = 2.dp,
+                )
+            } else if (status.state == DesktopConnectionState.OFFLINE) {
+                Text(
+                    text = "立即重連",
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .clickable(onClick = onReconnectClick)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             } else {
                 Text(
@@ -180,10 +198,14 @@ fun DesktopConnectionDialog(
                     text = when (status.state) {
                         DesktopConnectionState.ONLINE ->
                             "狀態：已連線（${status.displayServerName} @ ${status.activeIp}:${status.credentials?.port}）"
-                        DesktopConnectionState.OFFLINE ->
-                            "狀態：離線（${status.displayServerName}）"
+                        DesktopConnectionState.CHECKING ->
+                            "狀態：檢驗中（正在探測 ${status.displayServerName ?: "桌機 Server"}…）"
+                        DesktopConnectionState.OFFLINE -> {
+                            val reason = status.disconnectReason?.takeIf { it.isNotBlank() }?.let { " · 原因：$it" }.orEmpty()
+                            "狀態：已中斷（${status.displayServerName}$reason）"
+                        }
                         DesktopConnectionState.UNPAIRED ->
-                            "狀態：尚未配對（上浮水印可於本機離線執行；去浮水印與偵測需連線桌機）"
+                            "狀態：未連線／尚未配對（上浮水印可於本機離線執行；去浮水印與偵測需連線桌機）"
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -198,22 +220,41 @@ fun DesktopConnectionDialog(
                 }
 
                 if (status.credentials != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         OutlinedButton(
                             onClick = onTestConnection,
                             enabled = !state.isActionBusy && !state.isBluetoothBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
                         ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("測試連線")
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (status.isChecking) "檢驗中…" else "立即重連／重新檢驗",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         OutlinedButton(
                             onClick = onUnpair,
                             enabled = !state.isActionBusy && !state.isBluetoothBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
                         ) {
-                            Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("解除配對")
+                            Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "解除配對",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

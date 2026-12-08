@@ -7,13 +7,17 @@ import com.markcraft.core.batch.desktop.BluetoothPairingHelper
 import com.markcraft.core.batch.desktop.DesktopConnectionManager
 import com.markcraft.core.batch.desktop.PairedBluetoothDevice
 import com.markcraft.core.common.constants.DesktopConstants
+import com.markcraft.core.common.model.DesktopConnectionState
 import com.markcraft.core.common.model.DesktopConnectionStatus
 import com.markcraft.core.common.result.AppResult
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -41,6 +45,9 @@ class DesktopConnectionViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(DesktopConnectionUiState())
     val uiState: StateFlow<DesktopConnectionUiState> = _uiState.asStateFlow()
 
+    private var heartbeatJob: Job? = null
+    private var isForeground: Boolean = false
+
     init {
         viewModelScope.launch {
             connectionManager.connectionStatus.collect { status ->
@@ -53,8 +60,65 @@ class DesktopConnectionViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Called when the app enters the foreground (ON_RESUME / ON_START):
+     * 1. Immediately runs a fresh GET /v1/health probe if paired.
+     * 2. Starts periodic foreground heartbeat while ONLINE (7s interval, 2 consecutive failures -> OFFLINE).
+     */
+    fun onAppForeground() {
+        isForeground = true
+        if (connectionManager.connectionStatus.value.credentials != null) {
+            viewModelScope.launch {
+                connectionManager.refreshHealth()
+            }
+        }
+        startForegroundHeartbeatLoop()
+    }
+
+    /**
+     * Called when the app moves to background (ON_STOP):
+     * Stops periodic heartbeat polling to save battery and avoid background false disconnects.
+     */
+    fun onAppBackground() {
+        isForeground = false
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+    }
+
+    /**
+     * Called when navigating into a desktop-dependent tab (Watermark Remove / Watermark Add).
+     * Proactively verifies liveness if paired.
+     */
+    fun onDesktopScreenEntered() {
+        val current = connectionManager.connectionStatus.value
+        if (current.credentials == null || current.isChecking) return
+        viewModelScope.launch {
+            if (current.state == DesktopConnectionState.ONLINE) {
+                connectionManager.performHeartbeatCheck()
+            } else {
+                connectionManager.refreshHealth()
+            }
+        }
+    }
+
+    private fun startForegroundHeartbeatLoop() {
+        heartbeatJob?.cancel()
+        heartbeatJob = viewModelScope.launch {
+            while (isActive && isForeground) {
+                delay(DesktopConstants.HEARTBEAT_INTERVAL_MS)
+                val status = connectionManager.connectionStatus.value
+                if (status.credentials != null && status.state == DesktopConnectionState.ONLINE) {
+                    connectionManager.performHeartbeatCheck()
+                }
+            }
+        }
+    }
+
     fun onOpenDialog() {
         _uiState.update { it.copy(showDialog = true, feedbackMessage = null, errorMessage = null) }
+        if (connectionManager.connectionStatus.value.credentials != null) {
+            onTestConnection()
+        }
     }
 
     fun onDismissDialog() {

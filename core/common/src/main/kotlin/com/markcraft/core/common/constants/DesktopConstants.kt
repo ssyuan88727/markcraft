@@ -11,8 +11,27 @@ object DesktopConstants {
     /** Default API prefix for all Desktop Server v1 endpoints. */
     const val API_PREFIX: String = "/v1"
 
-    /** Timeout (ms) for probing GET /v1/health on a candidate LAN IP. */
-    const val HEALTH_CHECK_TIMEOUT_MS: Long = 3_000L
+    /** Connect timeout (ms) for probing GET /v1/health on a candidate LAN IP. */
+    const val HEALTH_CONNECT_TIMEOUT_MS: Long = 2_500L
+
+    /** Read timeout (ms) for probing GET /v1/health on a candidate LAN IP. */
+    const val HEALTH_READ_TIMEOUT_MS: Long = 4_000L
+
+    /** Legacy alias kept for compatibility. */
+    const val HEALTH_CHECK_TIMEOUT_MS: Long = HEALTH_READ_TIMEOUT_MS
+
+    /** Foreground periodic heartbeat interval (ms) while ONLINE. */
+    const val HEARTBEAT_INTERVAL_MS: Long = 7_000L
+
+    /** Consecutive foreground heartbeat failures required before downgrading ONLINE -> OFFLINE. */
+    const val HEARTBEAT_CONSECUTIVE_FAILURE_THRESHOLD: Int = 2
+
+    /** Concise disconnect reasons displayed in the status badge and connection dialog. */
+    const val REASON_TIMEOUT: String = "連線逾時"
+    const val REASON_REFUSED: String = "桌機無回應或服務已停止"
+    const val REASON_NETWORK_LOST: String = "網路中斷"
+    const val REASON_SERVER_ERROR: String = "桌機服務回應異常"
+    const val REASON_AUTH_EXPIRED: String = "存取權杖無效，請重新配對"
 
     /** Socket connect timeout (ms) for standard Desktop API calls. */
     const val CONNECT_TIMEOUT_MS: Long = 5_000L

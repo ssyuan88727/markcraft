@@ -11,11 +11,14 @@ import com.markcraft.core.common.result.AppError
 import com.markcraft.core.common.result.AppResult
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 
 class DesktopConnectionManagerTest {
 
@@ -128,6 +131,95 @@ class DesktopConnectionManagerTest {
         assertEquals(DesktopConstants.MSG_PAIRING_EXPIRED, err.message)
     }
 
+    @Test
+    fun `request failure bus immediately downgrades ONLINE to OFFLINE with classified disconnectReason`() = runTest {
+        val store = InMemoryCredentialsStore(
+            DesktopCredentials("srv_1", "DESKTOP-4060TI", listOf("192.168.1.50"), 8765, "tok", 1L),
+        )
+        val bus = DesktopRequestFailureBus()
+        val api = FakeDesktopApiClient(reachableBaseUrls = setOf("http://192.168.1.50:8765"))
+        val manager = DefaultDesktopConnectionManager(
+            credentialsStore = store,
+            apiClient = api,
+            failureBus = bus,
+            clock = { 1_000L },
+        )
+
+        assertTrue(manager.refreshHealth() is AppResult.Success)
+        assertEquals(DesktopConnectionState.ONLINE, manager.connectionStatus.value.state)
+
+        // Simulate immediate API timeout via shared failure bus
+        bus.emitFailure(AppError.NetworkError("timeout", cause = SocketTimeoutException("Read timed out")))
+        assertEquals(DesktopConnectionState.OFFLINE, manager.connectionStatus.value.state)
+        assertEquals(DesktopConstants.REASON_TIMEOUT, manager.connectionStatus.value.disconnectReason)
+        assertNull(manager.activeEndpoint())
+
+        // Recover back to ONLINE
+        assertTrue(manager.refreshHealth() is AppResult.Success)
+        assertEquals(DesktopConnectionState.ONLINE, manager.connectionStatus.value.state)
+        assertNull(manager.connectionStatus.value.disconnectReason)
+
+        // Simulate immediate connection refused
+        bus.emitFailure(AppError.NetworkError("refused", cause = ConnectException("Connection refused")))
+        assertEquals(DesktopConnectionState.OFFLINE, manager.connectionStatus.value.state)
+        assertEquals(DesktopConstants.REASON_REFUSED, manager.connectionStatus.value.disconnectReason)
+    }
+
+    @Test
+    fun `foreground heartbeat downgrades ONLINE to OFFLINE after 2 consecutive failures and recovers on reconnect`() =
+        runTest {
+            val store = InMemoryCredentialsStore(
+                DesktopCredentials("srv_1", "DESKTOP-4060TI", listOf("192.168.1.50"), 8765, "tok", 1L),
+            )
+            val api = FakeDesktopApiClient(reachableBaseUrls = setOf("http://192.168.1.50:8765"))
+            val manager = DefaultDesktopConnectionManager(
+                credentialsStore = store,
+                apiClient = api,
+                heartbeatFailureThreshold = 2,
+            )
+
+            assertTrue(manager.refreshHealth() is AppResult.Success)
+            assertEquals(DesktopConnectionState.ONLINE, manager.connectionStatus.value.state)
+
+            // Server stops responding
+            api.reachableBaseUrls = emptySet()
+
+            // 1st heartbeat failure: increments counter, stays ONLINE (transient jitter guard)
+            assertTrue(manager.performHeartbeatCheck() is AppResult.Failure)
+            assertEquals(DesktopConnectionState.ONLINE, manager.connectionStatus.value.state)
+            assertEquals(1, manager.connectionStatus.value.consecutiveHeartbeatFailures)
+
+            // 2nd consecutive heartbeat failure: immediately transitions to OFFLINE with reason
+            assertTrue(manager.performHeartbeatCheck() is AppResult.Failure)
+            assertEquals(DesktopConnectionState.OFFLINE, manager.connectionStatus.value.state)
+            assertFalse(manager.connectionStatus.value.isOnline)
+            assertNotNull(manager.connectionStatus.value.disconnectReason)
+            assertNull(manager.activeEndpoint())
+
+            // Server restarts -> manual/foreground reconnect restores ONLINE and clears counters
+            api.reachableBaseUrls = setOf("http://192.168.1.50:8765")
+            assertTrue(manager.refreshHealth() is AppResult.Success)
+            assertEquals(DesktopConnectionState.ONLINE, manager.connectionStatus.value.state)
+            assertEquals(0, manager.connectionStatus.value.consecutiveHeartbeatFailures)
+            assertNull(manager.connectionStatus.value.disconnectReason)
+        }
+
+    @Test
+    fun `non-ok health status is rejected and does not mark desktop ONLINE`() = runTest {
+        val store = InMemoryCredentialsStore(
+            DesktopCredentials("srv_1", "DESKTOP-4060TI", listOf("192.168.1.50"), 8765, "tok", 1L),
+        )
+        val api = FakeDesktopApiClient(
+            reachableBaseUrls = setOf("http://192.168.1.50:8765"),
+            healthStatus = "degraded",
+        )
+        val manager = DefaultDesktopConnectionManager(store, api)
+
+        assertTrue(manager.refreshHealth() is AppResult.Failure)
+        assertEquals(DesktopConnectionState.OFFLINE, manager.connectionStatus.value.state)
+        assertEquals(DesktopConstants.REASON_SERVER_ERROR, manager.connectionStatus.value.disconnectReason)
+    }
+
     private class InMemoryCredentialsStore(
         private var current: DesktopCredentials? = null,
     ) : DesktopCredentialsStore {
@@ -144,12 +236,13 @@ class DesktopConnectionManagerTest {
     private class FakeDesktopApiClient(
         var reachableBaseUrls: Set<String> = emptySet(),
         private val pairToken: String = "token-123",
+        private val healthStatus: String = "ok",
     ) : DesktopApiClient {
         override suspend fun checkHealth(baseUrl: String): AppResult<DesktopHealthInfo> =
             if (baseUrl in reachableBaseUrls) {
                 AppResult.Success(
                     DesktopHealthInfo(
-                        status = "ok",
+                        status = healthStatus,
                         serverId = "srv_4060ti_01",
                         serverName = "DESKTOP-4060TI",
                         gpuName = "NVIDIA GeForce RTX 4060 Ti",
@@ -158,7 +251,7 @@ class DesktopConnectionManagerTest {
                     ),
                 )
             } else {
-                AppResult.Failure(AppError.NetworkError("timeout"))
+                AppResult.Failure(AppError.NetworkError("timeout", cause = SocketTimeoutException("timeout")))
             }
 
         override suspend fun pair(baseUrl: String, pairingCode: String, deviceName: String) =
