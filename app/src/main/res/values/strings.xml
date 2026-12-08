@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MarkCraft</string>
+    <string name="batch_notification_channel_name">批次處理進度</string>
+    <string name="batch_notification_channel_description">顯示背景去浮水印與上浮水印批次處理進度</string>
+</resources>

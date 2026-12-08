@@ -1,0 +1,457 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "2ef88c2829f196442d74a44e15c19934",
+    "entities": [
+      {
+        "tableName": "watermark_habit_rules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rule_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `position_bucket` TEXT NOT NULL, `aspect_ratio_bucket` TEXT NOT NULL, `feature_type` TEXT NOT NULL, `norm_center_x` REAL NOT NULL, `norm_center_y` REAL NOT NULL, `norm_width` REAL NOT NULL, `norm_height` REAL NOT NULL, `confirm_count` INTEGER NOT NULL DEFAULT 0, `reject_count` INTEGER NOT NULL DEFAULT 0, `last_triggered_at` INTEGER NOT NULL, `created_at` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "ruleId",
+            "columnName": "rule_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "positionBucket",
+            "columnName": "position_bucket",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aspectRatioBucket",
+            "columnName": "aspect_ratio_bucket",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "featureType",
+            "columnName": "feature_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normCenterX",
+            "columnName": "norm_center_x",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normCenterY",
+            "columnName": "norm_center_y",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normWidth",
+            "columnName": "norm_width",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "normHeight",
+            "columnName": "norm_height",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "confirmCount",
+            "columnName": "confirm_count",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "rejectCount",
+            "columnName": "reject_count",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "lastTriggeredAt",
+            "columnName": "last_triggered_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "rule_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_watermark_habit_rules_position_bucket",
+            "unique": false,
+            "columnNames": [
+              "position_bucket"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_watermark_habit_rules_position_bucket` ON `${TABLE_NAME}` (`position_bucket`)"
+          },
+          {
+            "name": "index_watermark_habit_rules_position_bucket_aspect_ratio_bucket_feature_type",
+            "unique": true,
+            "columnNames": [
+              "position_bucket",
+              "aspect_ratio_bucket",
+              "feature_type"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_watermark_habit_rules_position_bucket_aspect_ratio_bucket_feature_type` ON `${TABLE_NAME}` (`position_bucket`, `aspect_ratio_bucket`, `feature_type`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "watermark_presets",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`preset_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `text_content` TEXT NOT NULL, `font_style` TEXT NOT NULL DEFAULT 'SANS_NORMAL', `line_spacing_multiplier` REAL NOT NULL DEFAULT 1.2, `text_alignment` TEXT NOT NULL DEFAULT 'LEFT', `text_color_argb` INTEGER NOT NULL, `opacity` REAL NOT NULL DEFAULT 0.75, `grid_position` TEXT NOT NULL DEFAULT 'BOTTOM_RIGHT', `short_edge_scale_ratio` REAL NOT NULL DEFAULT 0.045, `margin_ratio` REAL NOT NULL DEFAULT 0.03, `rotation_degrees` REAL NOT NULL DEFAULT 0.0, `shadow_enabled` INTEGER NOT NULL DEFAULT 1, `shadow_color_argb` INTEGER NOT NULL, `shadow_radius_ratio` REAL NOT NULL DEFAULT 0.08, `stroke_enabled` INTEGER NOT NULL DEFAULT 0, `stroke_color_argb` INTEGER NOT NULL, `stroke_width_ratio` REAL NOT NULL DEFAULT 0.06, `is_default` INTEGER NOT NULL DEFAULT 0, `updated_at` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "presetId",
+            "columnName": "preset_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "textContent",
+            "columnName": "text_content",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fontStyle",
+            "columnName": "font_style",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'SANS_NORMAL'"
+          },
+          {
+            "fieldPath": "lineSpacingMultiplier",
+            "columnName": "line_spacing_multiplier",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "1.2"
+          },
+          {
+            "fieldPath": "textAlignment",
+            "columnName": "text_alignment",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'LEFT'"
+          },
+          {
+            "fieldPath": "textColorArgb",
+            "columnName": "text_color_argb",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "opacity",
+            "columnName": "opacity",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0.75"
+          },
+          {
+            "fieldPath": "gridPosition",
+            "columnName": "grid_position",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'BOTTOM_RIGHT'"
+          },
+          {
+            "fieldPath": "shortEdgeScaleRatio",
+            "columnName": "short_edge_scale_ratio",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0.045"
+          },
+          {
+            "fieldPath": "marginRatio",
+            "columnName": "margin_ratio",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0.03"
+          },
+          {
+            "fieldPath": "rotationDegrees",
+            "columnName": "rotation_degrees",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0.0"
+          },
+          {
+            "fieldPath": "shadowEnabled",
+            "columnName": "shadow_enabled",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "shadowColorArgb",
+            "columnName": "shadow_color_argb",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "shadowRadiusRatio",
+            "columnName": "shadow_radius_ratio",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0.08"
+          },
+          {
+            "fieldPath": "strokeEnabled",
+            "columnName": "stroke_enabled",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "strokeColorArgb",
+            "columnName": "stroke_color_argb",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "strokeWidthRatio",
+            "columnName": "stroke_width_ratio",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "0.06"
+          },
+          {
+            "fieldPath": "isDefault",
+            "columnName": "is_default",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "preset_id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "batch_jobs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`job_id` TEXT NOT NULL, `job_type` TEXT NOT NULL, `status` TEXT NOT NULL, `total_count` INTEGER NOT NULL, `completed_count` INTEGER NOT NULL, `failed_count` INTEGER NOT NULL, `created_at` INTEGER NOT NULL, `finished_at` INTEGER, PRIMARY KEY(`job_id`))",
+        "fields": [
+          {
+            "fieldPath": "jobId",
+            "columnName": "job_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "jobType",
+            "columnName": "job_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalCount",
+            "columnName": "total_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "completedCount",
+            "columnName": "completed_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "failedCount",
+            "columnName": "failed_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "finishedAt",
+            "columnName": "finished_at",
+            "affinity": "INTEGER",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "job_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_batch_jobs_status",
+            "unique": false,
+            "columnNames": [
+              "status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_batch_jobs_status` ON `${TABLE_NAME}` (`status`)"
+          },
+          {
+            "name": "index_batch_jobs_finished_at",
+            "unique": false,
+            "columnNames": [
+              "finished_at"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_batch_jobs_finished_at` ON `${TABLE_NAME}` (`finished_at`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "batch_job_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`item_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `job_id` TEXT NOT NULL, `source_uri` TEXT NOT NULL, `staging_path` TEXT, `output_uri` TEXT, `display_name` TEXT NOT NULL, `status` TEXT NOT NULL, `error_code` TEXT, `error_message` TEXT, `sequence_index` INTEGER NOT NULL, FOREIGN KEY(`job_id`) REFERENCES `batch_jobs`(`job_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "itemId",
+            "columnName": "item_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "jobId",
+            "columnName": "job_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceUri",
+            "columnName": "source_uri",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stagingPath",
+            "columnName": "staging_path",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "outputUri",
+            "columnName": "output_uri",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "display_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "errorCode",
+            "columnName": "error_code",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "errorMessage",
+            "columnName": "error_message",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "sequenceIndex",
+            "columnName": "sequence_index",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "item_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_batch_job_items_job_id",
+            "unique": false,
+            "columnNames": [
+              "job_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_batch_job_items_job_id` ON `${TABLE_NAME}` (`job_id`)"
+          },
+          {
+            "name": "index_batch_job_items_job_id_sequence_index",
+            "unique": false,
+            "columnNames": [
+              "job_id",
+              "sequence_index"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_batch_job_items_job_id_sequence_index` ON `${TABLE_NAME}` (`job_id`, `sequence_index`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "batch_jobs",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "job_id"
+            ],
+            "referencedColumns": [
+              "job_id"
+            ]
+          }
+        ]
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2ef88c2829f196442d74a44e15c19934')"
+    ]
+  }
+}
