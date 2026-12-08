@@ -6,6 +6,10 @@ models/weights/
 weights/
 data/
 backups/
+logs/
+*.log
+build/
+dist/
 .venv/
 __pycache__/
 *.pyc

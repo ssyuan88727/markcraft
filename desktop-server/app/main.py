@@ -12,6 +12,7 @@ from fastapi import FastAPI
 
 from app.auth import AuthManager
 from app.config import ServerConfig
+from app.logging_setup import configure_logging
 from app.routers.v1 import router as v1_router
 from app.services.bluetooth_rfcomm import BluetoothRfcommPairingService
 from app.services.gpu_queue import SerialGpuJobQueue
@@ -96,4 +97,12 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
 
 if __name__ == "__main__":
     cfg = ServerConfig()
-    uvicorn.run("app.main:create_app", host=cfg.host, port=cfg.port, factory=True, reload=False)
+    configure_logging(cfg.logs_dir)
+    uvicorn.run(
+        "app.main:create_app",
+        host=cfg.host,
+        port=cfg.port,
+        factory=True,
+        reload=False,
+        log_config=None,
+    )

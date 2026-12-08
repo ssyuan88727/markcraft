@@ -7,6 +7,7 @@ import os
 import platform
 import socket
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -117,11 +118,22 @@ def detect_lan_ipv4_addresses() -> list[str]:
     return discovered
 
 
+def resolve_app_base_dir() -> Path:
+    """
+    Resolve persistent application root directory for both source and PyInstaller frozen modes.
+    - Frozen (`sys.frozen`): directory containing the executable (`sys.executable`), NOT `_MEIPASS`.
+    - Source: `desktop-server/` (parent directory of `app/`).
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
 @dataclass(frozen=True)
 class ServerConfig:
     """Runtime settings for MarkCraft Desktop Server."""
 
-    base_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent)
+    base_dir: Path = field(default_factory=resolve_app_base_dir)
     host: str = field(default_factory=lambda: os.getenv("MARKCRAFT_HOST", DEFAULT_HOST))
     port: int = field(default_factory=lambda: int(os.getenv("MARKCRAFT_PORT", str(DEFAULT_PORT))))
     device_override: str = field(default_factory=lambda: os.getenv("MARKCRAFT_DEVICE", "auto").strip().lower())
@@ -177,6 +189,10 @@ class ServerConfig:
         return self.data_dir / "auth_state.json"
 
     @property
+    def logs_dir(self) -> Path:
+        return self.base_dir / "logs"
+
+    @property
     def models_dir(self) -> Path:
         return self.base_dir / "models"
 
@@ -217,3 +233,4 @@ class ServerConfig:
         self.backups_dir.mkdir(parents=True, exist_ok=True)
         self.uploads_dir.mkdir(parents=True, exist_ok=True)
         self.weights_dir.mkdir(parents=True, exist_ok=True)
+        self.logs_dir.mkdir(parents=True, exist_ok=True)

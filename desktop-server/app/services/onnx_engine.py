@@ -74,7 +74,8 @@ def _import_torch() -> Any | None:
         import torch  # type: ignore[import-not-found]
 
         return torch
-    except Exception:
+    except Exception as exc:
+        logger.warning("Failed to import PyTorch (torch): %s", exc)
         return None
 
 

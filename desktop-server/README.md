@@ -45,11 +45,43 @@ python -m venv .venv
   - 若權重檔不存在，伺服器仍可穩定啟動，`/v1/health` 會回報 `model_loaded: false` 與脫敏 `fallback_reason`，去浮水印自動退回內建 OpenCV Telea 保底。
 - **浮水印偵測模型（選用 ONNX）**：
   - 預設路徑：`desktop-server/models/weights/watermark_detect.onnx`（無權重時自動走內建 Canny 邊緣偵測）。
-- `.pt`、`.pth`、`.onnx`、`models/weights/`、`.venv/`、`data/`、`backups/` 與 `__pycache__/` 均已加入 `.gitignore`，不會被提交進 Git。
+- `.pt`、`.pth`、`.onnx`、`models/weights/`、`.venv/`、`data/`、`backups/`、`logs/`、`build/`、`dist/` 與 `__pycache__/` 均已加入 `.gitignore`，不會被提交進 Git。
 
 ---
 
-## 3. 啟動服務與裝置選擇（`MARKCRAFT_DEVICE`）
+## 3. 啟動服務：桌面 GUI（推薦）與 CLI 模式
+
+### 3.1 桌面 GUI 控制介面（含系統匣與每日日誌）
+
+```powershell
+cd desktop-server
+.\.venv\Scripts\python.exe desktop_gui.py
+```
+
+亦可使用模組方式啟動並搭配命令列參數：
+
+```powershell
+# 啟動 GUI 並自動啟動 Server
+.\.venv\Scripts\python.exe desktop_gui.py --autostart
+
+# 開機背景常駐推薦：啟動後自動啟動 Server 並直接隱藏至系統匣
+.\.venv\Scripts\python.exe desktop_gui.py --autostart --minimized
+
+# 覆寫監聽位址、埠號或推論裝置
+.\.venv\Scripts\python.exe -m app.gui --autostart --host 0.0.0.0 --port 8765 --device auto
+```
+
+- **GUI 功能**：
+  - 提供「啟動 Server（Start）」與「關閉 Server（Stop）」按鈕，透過 `uvicorn.Server.should_exit = True` 優雅關閉背景執行緒，完整釋放埠號與模型記憶體。
+  - 即時顯示 Server 狀態（`Stopped` / `Starting...` / `Running` / `Stopping...` / `Error`）、監聽位址、區域網路 IP、推論後端（`backend` / `active_provider`）與 `model_loaded` 狀態。
+  - 內嵌唯讀即時 Log 視窗，附「清除畫面」與「開啟 Log 資料夾」按鈕。
+- **系統匣（System Tray）操作**：
+  - 點擊視窗 **最小化** 或右上角 **關閉（X）** 按鈕時，視窗會隱藏至 Windows 右下角系統匣通知區域（不佔用工作列），背景 FastAPI Server 持續服務不中斷。
+  - **左鍵雙擊系統匣圖示**：恢復並置頂顯示主視窗。
+  - **右鍵選單**：提供「顯示主視窗」、「啟動 / 關閉 Server」、「開啟日誌資料夾」、「完全結束程式（先優雅停止 Server 再退出）」。
+  - 系統匣圖示右下角狀態燈號會隨狀態切換：綠燈（Running）、灰燈（Stopped）、黃燈（Starting/Stopping）、紅燈（Error）。
+
+### 3.2 Headless CLI 啟動（原指令完整保留）
 
 ```powershell
 cd desktop-server
@@ -66,7 +98,57 @@ $env:MARKCRAFT_DEVICE = "auto"
 
 ---
 
-## 4. `GET /v1/health` 驗證範例
+## 4. 每日獨立日誌（Daily Log Rotation）
+
+- 存放路徑：`desktop-server/logs/server_YYYY-MM-DD.log`（UTF-8 編碼；PyInstaller 打包執行時位於 `.exe` 同層的 `logs/` 資料夾）。
+- 採用 Python 標準庫 `logging.handlers.TimedRotatingFileHandler` 跨午夜自動切換至當天日期檔案（預設保留最近 30 天）。
+- 統一整合 `uvicorn.access`、`uvicorn.error`、FastAPI 應用日誌、模型權重載入／降級原因，以及主執行緒與背景執行緒的未捕捉例外（`sys.excepthook` / `threading.excepthook`）。
+
+---
+
+## 5. PyInstaller 無黑框打包與 Windows 開機自啟
+
+### 5.1 使用 PyInstaller 打包為無黑框 `.exe`（`--onedir --noconsole`）
+
+```powershell
+cd desktop-server
+.\.venv\Scripts\pip.exe install pyinstaller
+
+# 方式一（推薦）：使用內建 .spec 設定檔
+.\.venv\Scripts\pyinstaller.exe --noconfirm .\markcraft_desktop_server.spec
+
+# 方式二：直接執行 PyInstaller 指令
+.\.venv\Scripts\pyinstaller.exe --noconfirm --onedir --noconsole --name markcraft-desktop-server `
+  --hidden-import pystray._win32 `
+  --hidden-import uvicorn.logging `
+  --hidden-import uvicorn.loops.auto `
+  --hidden-import uvicorn.protocols.http.auto `
+  --hidden-import uvicorn.protocols.websockets.auto `
+  --hidden-import uvicorn.lifespan.on `
+  --collect-submodules app `
+  --collect-submodules pystray `
+  desktop_gui.py
+```
+
+- 打包產出位於 `desktop-server/dist/markcraft-desktop-server/markcraft-desktop-server.exe`。
+- 程式在打包模式（`sys.frozen`）下會自動以 `.exe` 所在目錄為根目錄（而非 `_MEIPASS` 暫存目錄），請將模型權重放置於：
+  - `dist/markcraft-desktop-server/models/weights/big-lama.pt`
+- 日誌、配對狀態與備份會自動建立於 `.exe` 同層的 `logs/`、`data/`、`backups/` 資料夾。
+
+### 5.2 設定 Windows 開機自動啟動
+
+- **方式 A（啟動資料夾捷徑，最簡單）**：
+  1. 按 `Win + R` 輸入 `shell:startup` 開啟啟動資料夾。
+  2. 為 `markcraft-desktop-server.exe` 建立捷徑並貼入該資料夾。
+  3. 右鍵捷徑 →「內容」→ 在「目標（Target）」尾端加上 `--autostart --minimized`，例如：
+     `"D:\Porjects\markcraft\desktop-server\dist\markcraft-desktop-server\markcraft-desktop-server.exe" --autostart --minimized`
+- **方式 B（工作排程器 Task Scheduler）**：
+  1. 開啟「工作排程器」→ 建立工作 → 觸發程序選擇「登入時」。
+  2. 動作選擇「啟動程式」，程式指向 `markcraft-desktop-server.exe`（或 `.venv\Scripts\pythonw.exe`），引數填入 `--autostart --minimized`（若用 `pythonw.exe` 則填 `desktop_gui.py --autostart --minimized` 並設定「開始位置」為 `desktop-server` 目錄）。
+
+---
+
+## 6. `GET /v1/health` 驗證範例
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8765/v1/health | ConvertTo-Json
@@ -96,10 +178,10 @@ Invoke-RestMethod http://127.0.0.1:8765/v1/health | ConvertTo-Json
 
 ---
 
-## 5. 執行單元與整合測試
+## 7. 執行單元與整合測試
 
 ```powershell
 cd desktop-server
 .\.venv\Scripts\pytest.exe -v
 ```
-- 涵蓋 API v1 契約、SHA-256 Token 與 IP 鎖定、藍牙 RFCOMM／Windows SDP、壓縮炸彈與上傳大小上限、串行佇列競態與 TTL 回收、PyTorch `big-lama.pt` 載入與降級等共 **33 項**測試。
+- 涵蓋 API v1 契約、SHA-256 Token 與 IP 鎖定、藍牙 RFCOMM／Windows SDP、壓縮炸彈與上傳大小上限、串行佇列競態與 TTL 回收、PyTorch `big-lama.pt` 載入與降級，以及桌面 GUI／系統匣／每日輪替日誌／PyInstaller 路徑解析等共 **38 項**測試。
