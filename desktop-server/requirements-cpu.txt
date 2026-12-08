@@ -1,0 +1,4 @@
+# Install alongside requirements-base.txt on CPU-only machines
+# Note: Do NOT install together with requirements-cuda.txt or requirements-directml.txt
+-r requirements-base.txt
+onnxruntime>=1.19.0,<2.0.0

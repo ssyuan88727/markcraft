@@ -1,0 +1,5 @@
+# Install alongside requirements-base.txt on NVIDIA CUDA GPUs
+# Note: Do NOT install together with requirements-directml.txt or requirements-cpu.txt
+-r requirements-base.txt
+onnxruntime-gpu>=1.19.0,<2.0.0
+nvidia-ml-py>=12.560.0

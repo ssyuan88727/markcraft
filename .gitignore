@@ -36,3 +36,12 @@ Thumbs.db
 *.log
 *.swp
 *~
+
+# Python & Desktop Server (desktop-server/)
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+desktop-server/backups/
+desktop-server/data/
+desktop-server/models/weights/

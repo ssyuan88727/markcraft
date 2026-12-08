@@ -1,0 +1,4 @@
+# Install alongside requirements-base.txt on AMD / Intel / NVIDIA Windows GPUs via DirectML
+# Note: Do NOT install together with requirements-cuda.txt or requirements-cpu.txt
+-r requirements-base.txt
+onnxruntime-directml>=1.19.0,<2.0.0
