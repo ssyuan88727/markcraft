@@ -1,0 +1,6 @@
+# Install alongside requirements-base.txt on AMD / Intel Windows GPUs.
+# `big-lama.pt` uses PyTorch CPU fallback on non-CUDA hosts; ONNX detect uses DirectML.
+# Note: Do NOT install together with requirements-cuda.txt or requirements-cpu.txt
+-r requirements-base.txt
+torch>=2.2.0
+onnxruntime-directml>=1.19.0,<2.0.0

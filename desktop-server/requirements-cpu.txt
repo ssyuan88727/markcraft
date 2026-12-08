@@ -1,0 +1,6 @@
+# Install alongside requirements-base.txt on CPU-only (or AMD/Intel CPU fallback) machines.
+# PyTorch CPU wheel runs `models/weights/big-lama.pt` cleanly without CUDA.
+# Note: Do NOT install together with requirements-cuda.txt or requirements-directml.txt
+-r requirements-base.txt
+torch>=2.2.0
+onnxruntime>=1.19.0,<2.0.0

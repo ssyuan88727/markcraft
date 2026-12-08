@@ -1,0 +1,12 @@
+# Never commit large model weights or runtime artifacts
+*.pt
+*.pth
+*.onnx
+models/weights/
+weights/
+data/
+backups/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

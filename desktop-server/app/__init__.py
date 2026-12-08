@@ -1,0 +1,1 @@
+"""MarkCraft Desktop Server package."""
