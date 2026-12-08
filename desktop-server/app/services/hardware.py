@@ -19,6 +19,8 @@ BackendType = Literal["cuda", "directml", "cpu"]
 PROVIDER_CUDA = "CUDAExecutionProvider"
 PROVIDER_DIRECTML = "DmlExecutionProvider"
 PROVIDER_CPU = "CPUExecutionProvider"
+PROVIDER_PYTORCH_CUDA = "PyTorchCUDA"
+PROVIDER_PYTORCH_CPU = "PyTorchCPU"
 
 _VIRTUAL_GPU_KEYWORDS = (
     "microsoft basic display",

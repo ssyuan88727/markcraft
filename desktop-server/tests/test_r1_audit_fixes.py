@@ -146,6 +146,7 @@ def test_r1_c2_upload_size_cap_decompression_bomb_and_dynamic_onnx_side_cap(
         max_image_upload_bytes=1024,
         max_mask_upload_bytes=512,
         max_onnx_dynamic_side=128,
+        inpaint_model_path_override=str(tmp_path / "lama_fp32.onnx"),
     )
     app = create_app(cfg)
     with TestClient(app) as client:
@@ -352,7 +353,12 @@ def test_r1_h2_hashed_tokens_per_ip_lockout_and_no_early_code_rotation(tmp_path:
 
 def test_r1_h3_path_redaction_and_cross_device_job_isolation(tmp_path: Path) -> None:
     # 1. ONNX fallback_reason must not leak host absolute paths or raw exception strings
-    cfg = ServerConfig(base_dir=tmp_path, device_override="cuda", enable_bluetooth_rfcomm=False)
+    cfg = ServerConfig(
+        base_dir=tmp_path,
+        device_override="cuda",
+        enable_bluetooth_rfcomm=False,
+        inpaint_model_path_override=str(tmp_path / "lama_fp32.onnx"),
+    )
     cfg.ensure_directories()
     cfg.inpaint_model_path.write_bytes(b"fake-onnx")
 

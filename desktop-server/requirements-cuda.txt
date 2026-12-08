@@ -1,5 +1,8 @@
-# Install alongside requirements-base.txt on NVIDIA CUDA GPUs
+# Install alongside requirements-base.txt on NVIDIA CUDA GPUs (e.g. RTX 4060 Ti).
+# For CUDA-accelerated PyTorch (`big-lama.pt`), install torch with CUDA wheel first:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu124
 # Note: Do NOT install together with requirements-directml.txt or requirements-cpu.txt
 -r requirements-base.txt
-onnxruntime-gpu>=1.19.0,<2.0.0
+torch>=2.2.0
 nvidia-ml-py>=12.560.0
+onnxruntime-gpu>=1.19.0,<2.0.0

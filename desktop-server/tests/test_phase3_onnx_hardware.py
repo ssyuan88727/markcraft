@@ -81,7 +81,12 @@ def test_hardware_and_onnx_provider_probing_and_cpu_fallback(
     assert hw_forced_dml.fallback_reason is not None
 
     # 3. Auto mode where CUDA init throws DLL/OOM error and DirectML throws error -> falls back to CPU
-    cfg = ServerConfig(base_dir=tmp_path, device_override="auto", enable_bluetooth_rfcomm=False)
+    cfg = ServerConfig(
+        base_dir=tmp_path,
+        device_override="auto",
+        enable_bluetooth_rfcomm=False,
+        inpaint_model_path_override=str(tmp_path / "lama_fp32.onnx"),
+    )
     cfg.ensure_directories()
     cfg.inpaint_model_path.write_bytes(b"fake-onnx-weights")
 
@@ -156,7 +161,12 @@ def test_missing_weights_and_mock_onnx_session_inference_preserves_exif_and_form
     assert engine_empty.get_runtime_status().model_loaded is False
 
     # 2. Fake ONNX inpaint + detect sessions verifying tensor shapes, EXIF transpose, and untouched pixels
-    cfg = ServerConfig(base_dir=tmp_path / "with_weights", device_override="cpu", enable_bluetooth_rfcomm=False)
+    cfg = ServerConfig(
+        base_dir=tmp_path / "with_weights",
+        device_override="cpu",
+        enable_bluetooth_rfcomm=False,
+        inpaint_model_path_override=str(tmp_path / "with_weights" / "lama_fp32.onnx"),
+    )
     cfg.ensure_directories()
     cfg.inpaint_model_path.write_bytes(b"fake-lama-onnx")
     cfg.detect_model_path.write_bytes(b"fake-detect-onnx")
@@ -275,11 +285,12 @@ def test_health_endpoint_reports_android_and_provider_fields_and_queue_length(tm
         assert body["vram_free_mb"] is None
         assert body["queue_length"] == 0
 
-        # Phase 3 ONNX/hardware telemetry fields
+        # Phase 3/4 runtime telemetry fields (missing big-lama.pt reports clear fallback_reason & model_loaded=False)
         assert body["backend"] == "cpu"
         assert body["active_provider"] == PROVIDER_CPU
         assert "CPU:" in body["device_summary"]
-        assert body["fallback_reason"] is None
+        assert body["fallback_reason"] is not None
+        assert "big-lama.pt" in body["fallback_reason"]
         assert body["model_loaded"] is False
 
         # Pair and create a pending job -> queue_length must reflect pending job

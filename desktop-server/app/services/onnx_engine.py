@@ -1,22 +1,23 @@
 """
-ONNX Runtime multi-hardware inference engine for MarkCraft Desktop Server.
+Hybrid PyTorch (`big-lama.pt`) + ONNX Runtime multi-hardware inference engine for MarkCraft Desktop Server.
 
 Design guarantees:
-- Independent per-model provider resolution (`detect` vs `inpaint`) so one missing or failed
-  model never downgrades the other model.
-- Dedicated inference mutex (`_infer_lock`) coordinating `run_detect()`, `run_inpaint()`, and
-  `close()` so concurrent `/v1/detect` and serial batch jobs never contend for GPU VRAM or race
-  with session teardown.
-- Runtime `session.run()` fallback: if a GPU provider fails mid-inference, safely downgrades that
-  model to `CPUExecutionProvider` and retries once before surfacing an error.
-- Dynamic CUDA free VRAM refresh with short TTL cache and honest DirectML (`vram_free_mb=None`).
-- Explicit tensor cleanup in `finally` blocks and dynamic long-edge cap (`max_onnx_dynamic_side`).
+- Watermark removal (`inpaint`) defaults to PyTorch (`torch`) loading `models/weights/big-lama.pt`
+  via `torch.jit.load` (with `torch.load` fallback), `.eval()`, and `torch.no_grad()`.
+  Automatically selects CUDA GPU when available and degrades cleanly to CPU on non-CUDA
+  (AMD/Intel/CPU-only) machines without crashing.
+- Legacy `.onnx` inpaint overrides and ONNX `detect` (`watermark_detect.onnx`) remain supported.
+- Independent per-model provider resolution (`detect` vs `inpaint`) and dedicated `_infer_lock`
+  coordinating `run_detect()`, `run_inpaint()`, and `close()`.
+- Runtime GPU failure auto-downgrades the failing model to CPU and retries once.
+- Explicit tensor cleanup in `finally` blocks + dynamic long-edge cap (`max_onnx_dynamic_side`).
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,9 +31,10 @@ from app.services.hardware import (
     PROVIDER_CPU,
     PROVIDER_CUDA,
     PROVIDER_DIRECTML,
+    PROVIDER_PYTORCH_CPU,
+    PROVIDER_PYTORCH_CUDA,
     BackendType,
     HardwareInfo,
-    backend_to_provider,
     query_live_cuda_vram_free_mb,
 )
 
@@ -67,8 +69,17 @@ def _import_onnxruntime() -> Any | None:
         return None
 
 
+def _import_torch() -> Any | None:
+    try:
+        import torch  # type: ignore[import-not-found]
+
+        return torch
+    except Exception:
+        return None
+
+
 def _provider_to_backend(provider: str) -> BackendType:
-    if provider == PROVIDER_CUDA:
+    if provider in (PROVIDER_CUDA, PROVIDER_PYTORCH_CUDA):
         return "cuda"
     if provider == PROVIDER_DIRECTML:
         return "directml"
@@ -76,7 +87,7 @@ def _provider_to_backend(provider: str) -> BackendType:
 
 
 def _provider_rank(provider: str) -> int:
-    if provider == PROVIDER_CUDA:
+    if provider in (PROVIDER_CUDA, PROVIDER_PYTORCH_CUDA):
         return 3
     if provider == PROVIDER_DIRECTML:
         return 2
@@ -104,22 +115,26 @@ def _map_detect_label(raw_row: np.ndarray) -> str:
 
 
 class OnnxInferenceEngine:
-    """Manages independent ONNX Runtime sessions with multi-hardware fallback and thread-safe inference."""
+    """Manages PyTorch `big-lama.pt` inpainting and optional ONNX detection with safe fallback."""
 
     def __init__(
         self,
         config: ServerConfig,
         hardware_info: HardwareInfo,
         ort_module: Any | None = None,
+        torch_module: Any | None = None,
     ) -> None:
         self._config = config
         self._hardware_info = hardware_info
         self._ort = ort_module if ort_module is not None else _import_onnxruntime()
+        self._torch = torch_module if torch_module is not None else _import_torch()
         self._lock = threading.RLock()
         self._infer_lock = threading.RLock()
 
         self._detect_session: Any | None = None
         self._inpaint_session: Any | None = None
+        self._inpaint_kind: str | None = None  # "pytorch" | "onnx" | None
+        self._inpaint_torch_device: str = "cpu"
 
         # Per-model independent provider & fallback tracking
         self._detect_provider: str | None = None
@@ -174,13 +189,13 @@ class OnnxInferenceEngine:
         candidates.append(PROVIDER_CPU)
         return candidates
 
-    def _create_session_with_fallback(
+    def _create_onnx_session_with_fallback(
         self,
         model_path: Path,
         model_role: str,
         candidates: list[str] | None = None,
     ) -> tuple[Any | None, str | None, str | None]:
-        """Return `(session, active_provider, sanitized_fallback_reason)` independently for one model."""
+        """Return `(session, active_provider, sanitized_fallback_reason)` independently for an ONNX model."""
         if not model_path.exists() or not model_path.is_file():
             logger.info("ONNX %s weights not found at %s; using built-in fallback.", model_role, model_path)
             return None, None, None
@@ -220,34 +235,161 @@ class OnnxInferenceEngine:
         final_reason = last_public_reason or f"Failed to initialize ONNX {model_role} session"
         return None, None, final_reason
 
+    def _torch_cuda_available(self) -> bool:
+        if self._torch is None:
+            return False
+        try:
+            return bool(self._torch.cuda.is_available())
+        except Exception:
+            return False
+
+    def _load_pytorch_inpaint_model(
+        self,
+        model_path: Path,
+        force_cpu: bool = False,
+    ) -> tuple[Any | None, str | None, str, str | None]:
+        """
+        Load PyTorch `big-lama.pt` (TorchScript via `torch.jit.load`, fallback `torch.load`).
+        Returns `(model, active_provider, torch_device_str, sanitized_fallback_reason)`.
+        """
+        if not model_path.exists() or not model_path.is_file():
+            reason = f"Inpaint weights ({model_path.name}) not found; using built-in OpenCV CPU fallback"
+            logger.info("PyTorch inpaint weights not found at %s; using built-in OpenCV fallback.", model_path)
+            return None, None, "cpu", reason
+
+        if self._torch is None:
+            reason = "PyTorch (torch) is not installed; inpaint model running on OpenCV CPU fallback"
+            logger.warning("PyTorch (torch) is not installed; cannot load %s", model_path.name)
+            return None, None, "cpu", reason
+
+        override = (self._config.device_override or "auto").strip().lower()
+        cuda_ok = False if force_cpu else self._torch_cuda_available()
+        fallback_notes: list[str] = []
+
+        if force_cpu or override == "cpu":
+            device_candidates = [("cpu", PROVIDER_PYTORCH_CPU)]
+        elif override == "cuda":
+            if cuda_ok:
+                device_candidates = [("cuda", PROVIDER_PYTORCH_CUDA), ("cpu", PROVIDER_PYTORCH_CPU)]
+            else:
+                fallback_notes.append("CUDA requested, but torch.cuda is unavailable; fell back to PyTorchCPU")
+                device_candidates = [("cpu", PROVIDER_PYTORCH_CPU)]
+        elif override == "directml":
+            fallback_notes.append("PyTorch big-lama.pt uses CPU fallback when DirectML is requested")
+            device_candidates = [("cpu", PROVIDER_PYTORCH_CPU)]
+        else:
+            # auto mode: prefer CUDA when available, otherwise smoothly run on CPU (AMD/Intel/CPU hosts)
+            if cuda_ok:
+                device_candidates = [("cuda", PROVIDER_PYTORCH_CUDA), ("cpu", PROVIDER_PYTORCH_CPU)]
+            else:
+                device_candidates = [("cpu", PROVIDER_PYTORCH_CPU)]
+
+        last_err_reason: str | None = None
+        for dev_str, provider_name in device_candidates:
+            try:
+                model = self._load_torch_archive(model_path, dev_str)
+                model.eval()
+                logger.info(
+                    "Loaded PyTorch inpaint model (%s) on %s (%s)",
+                    model_path.name,
+                    dev_str,
+                    provider_name,
+                )
+                reason = "; ".join(fallback_notes) if fallback_notes else last_err_reason
+                return model, provider_name, dev_str, reason
+            except Exception as exc:
+                logger.warning("Failed to load PyTorch inpaint model (%s) on %s: %s", model_path.name, dev_str, exc)
+                last_err_reason = f"{provider_name} initialization failed for inpaint; fell back to next device"
+                fallback_notes.append(last_err_reason)
+
+        final_reason = "Failed to load PyTorch inpaint model; using built-in OpenCV CPU fallback"
+        return None, None, "cpu", final_reason
+
+    def _load_torch_archive(self, model_path: Path, dev_str: str) -> Any:
+        """Try `torch.jit.load` first (standard TorchScript `big-lama.pt`), then `torch.load` fallback."""
+        torch = self._torch
+        assert torch is not None
+        jit_exc: Exception | None = None
+        if hasattr(torch, "jit") and hasattr(torch.jit, "load"):
+            try:
+                return torch.jit.load(str(model_path), map_location=dev_str)
+            except Exception as exc:
+                jit_exc = exc
+
+        if hasattr(torch, "load"):
+            try:
+                loaded = torch.load(str(model_path), map_location=dev_str, weights_only=False)
+            except TypeError:
+                loaded = torch.load(str(model_path), map_location=dev_str)
+            if callable(loaded) and hasattr(loaded, "eval"):
+                if hasattr(loaded, "to"):
+                    loaded = loaded.to(dev_str)
+                return loaded
+            raise RuntimeError("Loaded PyTorch checkpoint is not an executable module")
+
+        if jit_exc is not None:
+            raise jit_exc
+        raise RuntimeError("PyTorch runtime does not expose jit.load or load")
+
     def _initialize_sessions(self) -> None:
         with self._lock:
             self._detect_session, self._detect_provider, self._detect_fallback = (
-                self._create_session_with_fallback(self._config.detect_model_path, model_role="detect")
-            )
-            self._inpaint_session, self._inpaint_provider, self._inpaint_fallback = (
-                self._create_session_with_fallback(self._config.inpaint_model_path, model_role="inpaint")
+                self._create_onnx_session_with_fallback(self._config.detect_model_path, model_role="detect")
             )
 
+            inpaint_path = self._config.inpaint_model_path
+            if inpaint_path.suffix.lower() == ".onnx":
+                sess, prov, fb = self._create_onnx_session_with_fallback(inpaint_path, model_role="inpaint")
+                self._inpaint_session = sess
+                self._inpaint_provider = prov
+                self._inpaint_fallback = fb
+                self._inpaint_kind = "onnx" if sess is not None else None
+                self._inpaint_torch_device = "cpu"
+            else:
+                model, prov, dev_str, fb = self._load_pytorch_inpaint_model(inpaint_path)
+                self._inpaint_session = model
+                self._inpaint_provider = prov
+                self._inpaint_fallback = fb
+                self._inpaint_kind = "pytorch" if model is not None else None
+                self._inpaint_torch_device = dev_str
+
     def _downgrade_session_to_cpu(self, model_role: str) -> Any | None:
-        """Attempt to rebuild a failing GPU session onto CPUExecutionProvider at runtime."""
-        model_path = self._config.detect_model_path if model_role == "detect" else self._config.inpaint_model_path
-        cpu_session, cpu_provider, _ = self._create_session_with_fallback(
-            model_path,
-            model_role=model_role,
-            candidates=[PROVIDER_CPU],
-        )
-        reason = f"Runtime GPU inference failed for {model_role}; downgraded to {PROVIDER_CPU}"
-        with self._lock:
-            if model_role == "detect":
+        """Attempt to rebuild a failing GPU model onto CPU at runtime."""
+        if model_role == "detect":
+            cpu_session, cpu_provider, _ = self._create_onnx_session_with_fallback(
+                self._config.detect_model_path,
+                model_role="detect",
+                candidates=[PROVIDER_CPU],
+            )
+            reason = f"Runtime GPU inference failed for detect; downgraded to {PROVIDER_CPU}"
+            with self._lock:
                 self._detect_session = cpu_session
                 self._detect_provider = cpu_provider
                 self._detect_fallback = reason
-            else:
+            return cpu_session
+
+        inpaint_path = self._config.inpaint_model_path
+        if self._inpaint_kind == "onnx":
+            cpu_session, cpu_provider, _ = self._create_onnx_session_with_fallback(
+                inpaint_path,
+                model_role="inpaint",
+                candidates=[PROVIDER_CPU],
+            )
+            reason = f"Runtime GPU inference failed for inpaint; downgraded to {PROVIDER_CPU}"
+            with self._lock:
                 self._inpaint_session = cpu_session
                 self._inpaint_provider = cpu_provider
                 self._inpaint_fallback = reason
-        return cpu_session
+            return cpu_session
+
+        cpu_model, cpu_provider, dev_str, _ = self._load_pytorch_inpaint_model(inpaint_path, force_cpu=True)
+        reason = f"Runtime GPU inference failed for inpaint; downgraded to {PROVIDER_PYTORCH_CPU}"
+        with self._lock:
+            self._inpaint_session = cpu_model
+            self._inpaint_provider = cpu_provider
+            self._inpaint_torch_device = dev_str
+            self._inpaint_fallback = reason
+        return cpu_model
 
     def get_runtime_status(self) -> EngineRuntimeStatus:
         with self._lock:
@@ -263,15 +405,13 @@ class OnnxInferenceEngine:
                     reasons.append(r)
 
             if is_loaded:
-                # Choose highest-rank active provider among loaded models
                 active_provider = max(loaded_providers, key=_provider_rank)
                 backend = _provider_to_backend(active_provider)
             else:
-                # No ONNX model weights loaded -> image ops run on built-in CPU OpenCV path
                 active_provider = PROVIDER_CPU
                 backend = "cpu"
-                if hw.backend != "cpu" and not reasons:
-                    reasons.append("No ONNX model weights loaded; using built-in CPU fallback")
+                if not reasons:
+                    reasons.append("No model weights loaded; using built-in OpenCV CPU fallback")
 
             if backend == "cpu":
                 gpu_name = None
@@ -285,7 +425,7 @@ class OnnxInferenceEngine:
                 summary = f"CUDA: {gpu_name or 'NVIDIA GPU'}{vram}"
             else:
                 gpu_name = hw.gpu_name
-                vram_free_mb = None  # DirectML does not expose live free VRAM
+                vram_free_mb = None
                 vram = f" ({hw.vram_total_mb} MB VRAM)" if hw.vram_total_mb is not None else ""
                 summary = f"DirectML: {gpu_name or 'Windows GPU'}{vram}"
 
@@ -301,27 +441,131 @@ class OnnxInferenceEngine:
 
     def run_inpaint(self, crop_bgr: np.ndarray, crop_mask: np.ndarray) -> np.ndarray | None:
         """
-        Run ONNX inpainting on a BGR ROI crop and binary uint8 mask (0 or 255).
-        Serialized via `_infer_lock`; retries once on CPUExecutionProvider if a GPU provider fails at runtime.
+        Run inpainting on a BGR ROI crop and binary uint8 mask (0 or 255).
+        Uses PyTorch `big-lama.pt` by default (or legacy ONNX session if configured).
+        Serialized via `_infer_lock`; retries once on CPU if a GPU provider fails at runtime.
         """
         with self._infer_lock:
             with self._lock:
                 session = self._inpaint_session
                 provider = self._inpaint_provider
+                kind = self._inpaint_kind
+                torch_dev = self._inpaint_torch_device
             if session is None:
                 return None
 
             try:
-                return self._execute_inpaint_session(session, crop_bgr, crop_mask)
+                if kind == "pytorch":
+                    return self._execute_lama_torch(session, torch_dev, crop_bgr, crop_mask)
+                return self._execute_inpaint_onnx_session(session, crop_bgr, crop_mask)
             except Exception as exc:
-                logger.warning("ONNX inpaint runtime inference failed on %s: %s", provider, exc)
-                if provider and provider != PROVIDER_CPU:
-                    cpu_session = self._downgrade_session_to_cpu("inpaint")
-                    if cpu_session is not None:
-                        return self._execute_inpaint_session(cpu_session, crop_bgr, crop_mask)
+                logger.warning("Inpaint runtime inference failed on %s: %s", provider, exc)
+                if provider and provider not in (PROVIDER_CPU, PROVIDER_PYTORCH_CPU):
+                    cpu_model = self._downgrade_session_to_cpu("inpaint")
+                    if cpu_model is not None:
+                        if kind == "pytorch":
+                            return self._execute_lama_torch(cpu_model, "cpu", crop_bgr, crop_mask)
+                        return self._execute_inpaint_onnx_session(cpu_model, crop_bgr, crop_mask)
                 raise
 
-    def _execute_inpaint_session(
+    def _execute_lama_torch(
+        self,
+        model: Any,
+        device_str: str,
+        crop_bgr: np.ndarray,
+        crop_mask: np.ndarray,
+    ) -> np.ndarray:
+        torch = self._torch
+        assert torch is not None
+        orig_h, orig_w = crop_bgr.shape[:2]
+        img_t: Any = None
+        mask_t: Any = None
+        out_t: Any = None
+        pred_rgb: np.ndarray | None = None
+
+        try:
+            rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB)
+            bin_mask = (crop_mask > 127).astype(np.float32)
+
+            max_dynamic_side = max(64, int(self._config.max_onnx_dynamic_side))
+            scaled_dynamic = False
+            work_h, work_w = orig_h, orig_w
+
+            if max(orig_h, orig_w) > max_dynamic_side:
+                scale = max_dynamic_side / float(max(orig_h, orig_w))
+                work_w = max(8, int(round(orig_w * scale)))
+                work_h = max(8, int(round(orig_h * scale)))
+                rgb = cv2.resize(rgb, (work_w, work_h), interpolation=cv2.INTER_AREA)
+                bin_mask = cv2.resize(bin_mask, (work_w, work_h), interpolation=cv2.INTER_NEAREST)
+                scaled_dynamic = True
+
+            # LaMa FFC architecture requires spatial dimensions divisible by 8
+            pad_h = (8 - (work_h % 8)) % 8
+            pad_w = (8 - (work_w % 8)) % 8
+            rgb_work = (
+                cv2.copyMakeBorder(rgb, 0, pad_h, 0, pad_w, cv2.BORDER_REFLECT_101)
+                if (pad_h or pad_w)
+                else rgb
+            )
+            mask_work = (
+                cv2.copyMakeBorder(bin_mask, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=0.0)
+                if (pad_h or pad_w)
+                else bin_mask
+            )
+
+            img_np = np.ascontiguousarray(np.transpose(rgb_work.astype(np.float32) / 255.0, (2, 0, 1))[None, ...])
+            mask_np = np.ascontiguousarray(mask_work[None, None, ...].astype(np.float32))
+
+            img_t = torch.from_numpy(img_np).to(device_str)
+            mask_t = torch.from_numpy(mask_np).to(device_str)
+
+            no_grad_ctx = torch.no_grad() if hasattr(torch, "no_grad") else nullcontext()
+            if device_str.startswith("cuda") and hasattr(torch, "amp") and hasattr(torch.amp, "autocast"):
+                amp_ctx = torch.amp.autocast(device_type="cuda", dtype=getattr(torch, "float16", None))
+            else:
+                amp_ctx = nullcontext()
+
+            with no_grad_ctx:
+                with amp_ctx:
+                    out_t = model(img_t, mask_t)
+
+            if hasattr(out_t, "detach"):
+                out_t = out_t.detach()
+            if hasattr(out_t, "float"):
+                out_t = out_t.float()
+            if hasattr(out_t, "cpu"):
+                out_t = out_t.cpu()
+            raw_out = np.asarray(out_t.numpy() if hasattr(out_t, "numpy") else out_t, dtype=np.float32)
+
+            if raw_out.ndim == 4:
+                raw_out = raw_out[0]
+            if raw_out.ndim != 3:
+                raise RuntimeError(f"Unexpected PyTorch LaMa output shape: {raw_out.shape}")
+
+            if raw_out.shape[0] == 3 and raw_out.shape[2] != 3:
+                pred_rgb = np.transpose(raw_out, (1, 2, 0))
+            else:
+                pred_rgb = raw_out
+
+            if float(np.nanmax(pred_rgb)) <= 1.5:
+                pred_rgb = pred_rgb * 255.0
+            pred_u8 = np.clip(np.rint(pred_rgb), 0, 255).astype(np.uint8)
+
+            if pad_h or pad_w:
+                pred_u8 = pred_u8[:work_h, :work_w]
+            if scaled_dynamic:
+                pred_u8 = cv2.resize(pred_u8, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
+
+            return cv2.cvtColor(pred_u8, cv2.COLOR_RGB2BGR)
+        finally:
+            del img_t, mask_t, out_t, pred_rgb
+            if device_str.startswith("cuda") and hasattr(torch, "cuda") and hasattr(torch.cuda, "empty_cache"):
+                try:
+                    torch.cuda.empty_cache()
+                except Exception:
+                    pass
+
+    def _execute_inpaint_onnx_session(
         self,
         session: Any,
         crop_bgr: np.ndarray,
@@ -497,5 +741,15 @@ class OnnxInferenceEngine:
             with self._lock:
                 self._detect_session = None
                 self._inpaint_session = None
+                self._inpaint_kind = None
                 self._detect_provider = None
                 self._inpaint_provider = None
+                if self._torch is not None and self._torch_cuda_available():
+                    try:
+                        self._torch.cuda.empty_cache()
+                    except Exception:
+                        pass
+
+
+# Alias reflecting hybrid PyTorch (big-lama.pt) + ONNX engine role
+InferenceEngine = OnnxInferenceEngine

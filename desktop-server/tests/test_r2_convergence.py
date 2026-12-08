@@ -113,6 +113,12 @@ def test_r1_m5_detect_does_not_block_health_and_infer_lock_serializes(
         assert detect_status == [200]
 
     # Verify OnnxInferenceEngine._infer_lock serializes concurrent run_detect() and run_inpaint()
+    cfg = ServerConfig(
+        base_dir=tmp_path,
+        device_override="cpu",
+        enable_bluetooth_rfcomm=False,
+        inpaint_model_path_override=str(tmp_path / "lama_fp32.onnx"),
+    )
     cfg.ensure_directories()
     cfg.detect_model_path.write_bytes(b"det")
     cfg.inpaint_model_path.write_bytes(b"inp")
@@ -291,7 +297,12 @@ def test_r1_m1_r1_l1_r2_new_l1_independent_fallback_directml_vram_labels_and_sdp
     assert hw_dml.vram_total_mb == 16384
 
     # 2. Independent dual-model fallback: detect fails CUDA -> CPU, while inpaint remains on CUDA
-    cfg = ServerConfig(base_dir=tmp_path, device_override="auto", enable_bluetooth_rfcomm=False)
+    cfg = ServerConfig(
+        base_dir=tmp_path,
+        device_override="auto",
+        enable_bluetooth_rfcomm=False,
+        inpaint_model_path_override=str(tmp_path / "lama_fp32.onnx"),
+    )
     cfg.ensure_directories()
     cfg.detect_model_path.write_bytes(b"det")
     cfg.inpaint_model_path.write_bytes(b"inp")

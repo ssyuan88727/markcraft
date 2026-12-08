@@ -22,7 +22,7 @@ BLUETOOTH_MAX_PAYLOAD_BYTES: int = 4096
 DEFAULT_ORPHAN_JOB_TTL_SECONDS: float = 1800.0
 DEFAULT_COMPLETED_JOB_RETENTION_SECONDS: float = 3600.0
 DEFAULT_DETECT_MODEL_FILENAME: str = "watermark_detect.onnx"
-DEFAULT_INPAINT_MODEL_FILENAME: str = "lama_fp32.onnx"
+DEFAULT_INPAINT_MODEL_FILENAME: str = "big-lama.pt"
 MAX_IMAGE_UPLOAD_BYTES: int = 64 * 1024 * 1024  # 64 MB
 MAX_MASK_UPLOAD_BYTES: int = 16 * 1024 * 1024   # 16 MB
 UPLOAD_READ_CHUNK_BYTES: int = 1024 * 1024      # 1 MB chunked reads
@@ -153,7 +153,11 @@ class ServerConfig:
         default_factory=lambda: os.getenv("MARKCRAFT_DETECT_MODEL_PATH") or None
     )
     inpaint_model_path_override: str | None = field(
-        default_factory=lambda: os.getenv("MARKCRAFT_INPAINT_MODEL_PATH") or None
+        default_factory=lambda: (
+            os.getenv("MARKCRAFT_INPAINT_MODEL_PATH")
+            or os.getenv("MARKCRAFT_LAMA_MODEL_PATH")
+            or None
+        )
     )
 
     @property
@@ -188,9 +192,25 @@ class ServerConfig:
 
     @property
     def inpaint_model_path(self) -> Path:
+        """
+        Resolve the LaMa inpainting weight path.
+        Priority:
+        1. Explicit override (`MARKCRAFT_INPAINT_MODEL_PATH` / `MARKCRAFT_LAMA_MODEL_PATH`)
+        2. Primary default: `desktop-server/models/weights/big-lama.pt`
+        3. Compatibility fallbacks: `desktop-server/weights/big-lama.pt`, `desktop-server/models/big-lama.pt`
+        """
         if self.inpaint_model_path_override:
             return Path(self.inpaint_model_path_override)
-        return self.weights_dir / DEFAULT_INPAINT_MODEL_FILENAME
+        primary = self.weights_dir / DEFAULT_INPAINT_MODEL_FILENAME
+        if primary.is_file():
+            return primary
+        for fallback in (
+            self.base_dir / "weights" / DEFAULT_INPAINT_MODEL_FILENAME,
+            self.models_dir / DEFAULT_INPAINT_MODEL_FILENAME,
+        ):
+            if fallback.is_file():
+                return fallback
+        return primary
 
     def ensure_directories(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
